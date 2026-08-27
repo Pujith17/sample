@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Robotics & Autonomous Vehicles: LiDAR Point Cloud Voxel Downsampling (CUDA)</title>
+  <meta name="description" content="Interactive 3D LiDAR point cloud processing & GPU CUDA Voxel Downsampling visualizer for autonomous vehicles." />
+
+  <!-- Google Fonts & Font Awesome Icons -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+  <!-- Three.js and OrbitControls via CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-container">
+    <!-- Top Navigation Header -->
+    <header class="top-nav">
+      <div class="brand">
+        <div class="brand-icon">
+          <i class="fa-solid fa-car-side"></i>
+        </div>
+        <div class="brand-text">
+          <h1>LiDAR Voxel CUDA</h1>
+          <span class="badge">Autonomous Driving Preprocessing</span>
+        </div>
+      </div>
+
+      <div class="nav-center">
+        <div class="status-indicator">
+          <span class="pulse-dot"></span>
+          <span class="status-text">CUDA Parallel Pipeline Active</span>
+        </div>
+      </div>
+
+      <div class="nav-actions">
+        <button id="btn-case-study" class="btn btn-secondary">
+          <i class="fa-solid fa-book-open"></i> Case Study
+        </button>
+        <button id="btn-cuda-code" class="btn btn-secondary">
+          <i class="fa-solid fa-code"></i> CUDA Kernels
+        </button>
+        <button id="btn-reset-view" class="btn btn-icon" title="Reset 3D View">
+          <i class="fa-solid fa-arrows-to-eye"></i>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace Layout -->
+    <main class="workspace">
+      <!-- 3D Canvas Viewport Container -->
+      <div class="viewport-container" id="viewport-container">
+        <canvas id="three-canvas"></canvas>
+
+        <!-- Viewport Overlays & Helper HUD -->
+        <div class="viewport-overlay top-left">
+          <div class="legend-card">
+            <h4><i class="fa-solid fa-eye"></i> View Mode</h4>
+            <div class="toggle-group" id="view-mode-toggles">
+              <button class="toggle-btn active" data-mode="combined">Dual Overlay</button>
+              <button class="toggle-btn" data-mode="raw">Raw Points</button>
+              <button class="toggle-btn" data-mode="voxel">Downsampled Voxels</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="viewport-overlay top-right">
+          <div class="hud-card metrics-card">
+            <div class="hud-header">
+              <i class="fa-solid fa-microchip"></i>
+              <span>GPU Performance HUD</span>
+            </div>
+            <div class="metrics-grid">
+              <div class="metric-item">
+                <span class="metric-label">Raw LiDAR Points</span>
+                <span class="metric-value" id="val-raw-points">250,000</span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">Voxel Centroids</span>
+                <span class="metric-value highlight" id="val-voxel-points">42,180</span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">Point Compression</span>
+                <span class="metric-value accent" id="val-compression">-83.1 %</span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">CUDA GPU Latency</span>
+                <span class="metric-value success" id="val-latency">0.82 ms</span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">Throughput</span>
+                <span class="metric-value" id="val-throughput">304.8 Mpts/s</span>
+              </div>
+              <div class="metric-item">
+                <span class="metric-label">CPU Speedup</span>
+                <span class="metric-value success" id="val-speedup">91.4x</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="viewport-overlay bottom-left">
+          <div class="camera-info">
+            <span><i class="fa-solid fa-cube"></i> Click & Drag to Orbit | Scroll to Zoom</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Left Sidebar Control Panel -->
+      <aside class="control-panel">
+        <div class="panel-section">
+          <h3><i class="fa-solid fa-layer-group"></i> LiDAR Scene Preset</h3>
+          <div class="preset-grid">
+            <button class="preset-btn active" data-preset="highway">
+              <i class="fa-solid fa-road"></i> Highway Vehicle
+            </button>
+            <button class="preset-btn" data-preset="intersection">
+              <i class="fa-solid fa-traffic-light"></i> City Intersection
+            </button>
+            <button class="preset-btn" data-preset="pedestrian">
+              <i class="fa-solid fa-person-walking"></i> Urban Street
+            </button>
+            <button class="preset-btn" data-preset="forest">
+              <i class="fa-solid fa-tree"></i> Rural Obstacles
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h3><i class="fa-solid fa-sliders"></i> Sensor Parameters</h3>
+          <div class="control-group">
+            <div class="control-header">
+              <label for="slider-points">LiDAR Laser Density</label>
+              <span class="control-value" id="disp-points">250,000 pts</span>
+            </div>
+            <input type="range" id="slider-points" min="10000" max="500000" step="10000" value="250000" />
+          </div>
+
+          <div class="control-group">
+            <div class="control-header">
+              <label for="slider-noise">Sensor Gaussian Noise</label>
+              <span class="control-value" id="disp-noise">0.02 m</span>
+            </div>
+            <input type="range" id="slider-noise" min="0.0" max="0.10" step="0.01" value="0.02" />
+          </div>
+        </div>
+
+        <div class="panel-section highlight-box">
+          <h3><i class="fa-solid fa-cubes-stacked"></i> Voxel Downsampling</h3>
+          <div class="control-group">
+            <div class="control-header">
+              <label for="slider-voxel-size">Voxel Grid Size (&Delta;s)</label>
+              <span class="control-value highlight" id="disp-voxel-size">0.15 m</span>
+            </div>
+            <input type="range" id="slider-voxel-size" min="0.05" max="1.50" step="0.05" value="0.15" />
+          </div>
+
+          <div class="checkbox-group">
+            <label class="custom-checkbox">
+              <input type="checkbox" id="chk-show-grid" checked />
+              <span class="checkmark"></span>
+              <span>Show 3D Voxel Grid Wireframe</span>
+            </label>
+            <label class="custom-checkbox">
+              <input type="checkbox" id="chk-solid-voxels" />
+              <span class="checkmark"></span>
+              <span>Show Volumetric Voxel Cubes</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h3><i class="fa-solid fa-palette"></i> Color Mapping</h3>
+          <div class="select-group">
+            <select id="select-colormap">
+              <option value="height">Elevation (Z-Height Gradient)</option>
+              <option value="distance">Distance Radius (Sensor Range)</option>
+              <option value="intensity">LiDAR Reflectance Intensity</option>
+              <option value="cuda_blocks">CUDA Block Thread Index</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="panel-section">
+          <h3><i class="fa-solid fa-bolt"></i> CUDA Kernel Optimization</h3>
+          <div class="select-group">
+            <select id="select-cuda-mode">
+              <option value="atomic">Level 1: Hardware atomicAdd (Lock-Free)</option>
+              <option value="warp">Level 2: Warp-Aggregated Shuffle Atomics</option>
+              <option value="cub">Level 3: CUB Sort-by-Key Parallel Reduction</option>
+            </select>
+          </div>
+        </div>
+      </aside>
+    </main>
+
+    <!-- Bottom Drawer: CUDA Atomic Operation Execution Animator -->
+    <section class="cuda-debugger-drawer">
+      <div class="drawer-header">
+        <div class="drawer-title">
+          <i class="fa-solid fa-network-wired"></i>
+          <span>CUDA Hardware Execution Engine (Thread-to-Voxel Mapping & Atomic Operations)</span>
+        </div>
+        <div class="drawer-actions">
+          <button id="btn-step-anim" class="btn btn-sm btn-accent">
+            <i class="fa-solid fa-play"></i> Simulate Thread Grid Step
+          </button>
+        </div>
+      </div>
+      <div class="debugger-content">
+        <div class="thread-visualizer-grid" id="thread-visualizer-grid">
+          <!-- Dynamically populated CUDA thread cards -->
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Modal Dialog: CUDA Source Code Viewer -->
+  <div class="modal-backdrop" id="modal-code">
+    <div class="modal-window">
+      <div class="modal-header">
+        <h2><i class="fa-solid fa-code"></i> CUDA C++ Source Code (`voxel_downsampling.cu`)</h2>
+        <button class="modal-close" id="btn-close-code"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body">
+        <pre><code class="language-cpp">
+// -----------------------------------------------------------------------------
+// CUDA Kernel 1: Point-to-Voxel Assignment with Lock-Free Atomic Accumulation
+// -----------------------------------------------------------------------------
+__global__ void voxel_grid_accumulate_kernel(
+    const Point3D* __restrict__ points,
+    const int num_points,
+    float* __restrict__ voxel_sum_x,
+    float* __restrict__ voxel_sum_y,
+    float* __restrict__ voxel_sum_z,
+    int* __restrict__ voxel_count,
+    VoxelGridConfig config
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx >= num_points) return;
+
+    Point3D p = points[idx];
+
+    // Out of bounds check
+    if (p.x < config.min_bound.x || p.x >= config.max_bound.x ||
+        p.y < config.min_bound.y || p.y >= config.max_bound.y ||
+        p.z < config.min_bound.z || p.z >= config.max_bound.z) {
+        return;
+    }
+
+    // 3D Voxel Coordinate Calculation
+    int gx = __float2int_rd((p.x - config.min_bound.x) * config.inv_voxel_size.x);
+    int gy = __float2int_rd((p.y - config.min_bound.y) * config.inv_voxel_size.y);
+    int gz = __float2int_rd((p.z - config.min_bound.z) * config.inv_voxel_size.z);
+
+    // 1D Linear Spatial Hash
+    size_t voxel_idx = static_cast&lt;size_t&gt;(gx) + 
+                       static_cast&lt;size_t&gt;(gy) * config.grid_dim.x + 
+                       static_cast&lt;size_t&gt;(gz) * (config.grid_dim.x * config.grid_dim.y);
+
+    // Lock-Free Hardware Atomic Accumulation across concurrent CUDA threads
+    atomicAdd(&voxel_sum_x[voxel_idx], p.x);
+    atomicAdd(&voxel_sum_y[voxel_idx], p.y);
+    atomicAdd(&voxel_sum_z[voxel_idx], p.z);
+    atomicAdd(&voxel_count[voxel_idx], 1);
+}
+        </code></pre>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
